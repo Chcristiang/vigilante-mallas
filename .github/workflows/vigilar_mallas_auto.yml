@@ -1,0 +1,61 @@
+name: Vigilar Mallas Nuevas Automatico
+
+on:
+  schedule:
+    - cron: '0 10-23 * * *'
+    - cron: '0 0-4 * * *'
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  vigilar:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Clonar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Instalar dependencias
+        run: pip install requests
+
+      - name: Crear config.ini temporal desde Secrets
+        env:
+          CONFIG_INI_CONTENT: ${{ secrets.CONFIG_INI }}
+        run: |
+          python - <<'EOF'
+          import os
+          from pathlib import Path
+
+          content = os.environ.get("CONFIG_INI_CONTENT", "")
+          if not content.strip():
+              raise RuntimeError("El secreto CONFIG_INI esta vacio.")
+          Path("config.ini").write_text(content, encoding="utf-8")
+          EOF
+
+      - name: Ejecutar vigilancia de mallas
+        run: |
+          python vigilar_mallas.py
+
+      - name: Commit y push de mallas_conocidas.json si hubo cambios
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add mallas_conocidas.json
+          if ! git diff --staged --quiet; then
+            git commit -m "Actualiza mallas_conocidas.json con nuevas mallas"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push
+          else
+            echo "Sin cambios en mallas_conocidas.json; no se hace commit."
+          fi
+
+      - name: Limpiar config.ini temporal
+        if: always()
+        run: rm -f config.ini
