@@ -1,0 +1,5 @@
+config.ini
+nuevas_mallas.txt
+__pycache__/
+*.pyc
+.env
