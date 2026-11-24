@@ -9,6 +9,12 @@ from pathlib import Path
 import requests
 
 
+def _parse_bool(valor: str, default: bool = False) -> bool:
+    if not valor:
+        return default
+    return valor.strip().lower() in ("true", "1", "yes", "si", "sí")
+
+
 def cargar_config(ruta_ini: Path) -> dict:
     if not ruta_ini.exists():
         raise FileNotFoundError(f"No se encontró el archivo de configuración: {ruta_ini}")
@@ -33,7 +39,8 @@ def cargar_config(ruta_ini: Path) -> dict:
         "timeout": int(api.get("timeout", "20").strip() or "20"),
         "archivo_conocidas": Path(estado.get("archivo_conocidas", "mallas_conocidas.json").strip()),
         "archivo_nuevas": Path(estado.get("archivo_nuevas", "nuevas_mallas.txt").strip()),
-        "enviar_correo": correo.get("enviar_correo", "false").strip().lower() in ("true", "1", "yes", "si", "sí"),
+        "enviar_correo": _parse_bool(correo.get("enviar_correo", "false"), default=False),
+        "correo_sin_novedades": _parse_bool(correo.get("correo_sin_novedades", "true"), default=True),
         "smtp_server": correo.get("smtp_server", "smtp.gmail.com").strip(),
         "smtp_port": int(correo.get("smtp_port", "465").strip() or "465"),
         "remitente": correo.get("remitente", "").strip(),
@@ -121,7 +128,7 @@ def formatear_resumen_nuevas(nuevas: list) -> str:
     return "\n".join(lineas)
 
 
-def enviar_alerta_correo(cfg: dict, nuevas: list) -> None:
+def _enviar_mensaje_smtp(cfg: dict, asunto: str, cuerpo_texto: str, cuerpo_html: str) -> None:
     if not cfg["enviar_correo"]:
         print("Envío de correo desactivado en config.ini (enviar_correo = false).")
         return
@@ -129,6 +136,21 @@ def enviar_alerta_correo(cfg: dict, nuevas: list) -> None:
     if not cfg["remitente"] or not cfg["app_password"] or not cfg["destinatarios"]:
         raise ValueError("Faltan datos de remitente, app_password o destinatarios en [CORREO].")
 
+    msg = MIMEMultipart("alternative")
+    msg["Subject"] = asunto
+    msg["From"] = cfg["remitente"]
+    msg["To"] = ", ".join(cfg["destinatarios"])
+    msg.attach(MIMEText(cuerpo_texto, "plain", "utf-8"))
+    msg.attach(MIMEText(cuerpo_html, "html", "utf-8"))
+
+    with smtplib.SMTP_SSL(cfg["smtp_server"], cfg["smtp_port"], timeout=20) as server:
+        server.login(cfg["remitente"], cfg["app_password"])
+        server.sendmail(cfg["remitente"], cfg["destinatarios"], msg.as_string())
+
+    print(f"Correo enviado correctamente a: {', '.join(cfg['destinatarios'])}")
+
+
+def enviar_alerta_correo(cfg: dict, nuevas: list) -> None:
     fecha_hora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     resumen_texto = formatear_resumen_nuevas(nuevas)
     ids_espacio = " ".join(m["malla_id"] for m in nuevas)
@@ -175,18 +197,49 @@ def enviar_alerta_correo(cfg: dict, nuevas: list) -> None:
     </html>
     """
 
-    msg = MIMEMultipart("alternative")
-    msg["Subject"] = f"Nuevas mallas detectadas ({len(nuevas)})"
-    msg["From"] = cfg["remitente"]
-    msg["To"] = ", ".join(cfg["destinatarios"])
-    msg.attach(MIMEText(cuerpo_texto, "plain", "utf-8"))
-    msg.attach(MIMEText(cuerpo_html, "html", "utf-8"))
+    _enviar_mensaje_smtp(
+        cfg=cfg,
+        asunto=f"Nuevas mallas detectadas ({len(nuevas)})",
+        cuerpo_texto=cuerpo_texto,
+        cuerpo_html=cuerpo_html,
+    )
 
-    with smtplib.SMTP_SSL(cfg["smtp_server"], cfg["smtp_port"], timeout=20) as server:
-        server.login(cfg["remitente"], cfg["app_password"])
-        server.sendmail(cfg["remitente"], cfg["destinatarios"], msg.as_string())
 
-    print(f"Correo enviado correctamente a: {', '.join(cfg['destinatarios'])}")
+def enviar_correo_sin_novedades(cfg: dict, total_monitoreadas: int) -> None:
+    if not cfg["correo_sin_novedades"]:
+        print("Correo de sin novedades desactivado (correo_sin_novedades = false).")
+        return
+
+    fecha_hora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    asunto = "Vigilante de mallas: no se encontraron nuevas mallas cargadas"
+
+    cuerpo_texto = (
+        f"Revisión completada ({fecha_hora}):\n"
+        f"No se encontraron nuevas mallas cargadas.\n"
+        f"Total de mallas monitoreadas: {total_monitoreadas}\n"
+    )
+
+    cuerpo_html = f"""
+    <html>
+    <body style="font-family: Arial, sans-serif; color: #222;">
+        <h3 style="color: #2b547e; margin-bottom: 6px;">Sin nuevas mallas cargadas</h3>
+        <p style="margin-top: 0; color: #555; font-size: 13px;">Fecha de revisión: {fecha_hora}</p>
+        <p style="font-size: 14px;">
+            Se realizó la revisión automática y <b>no se encontraron nuevas mallas cargadas</b>.
+        </p>
+        <p style="font-size: 13px; color: #444;">
+            <b>Total de mallas monitoreadas:</b> {total_monitoreadas}
+        </p>
+    </body>
+    </html>
+    """
+
+    _enviar_mensaje_smtp(
+        cfg=cfg,
+        asunto=asunto,
+        cuerpo_texto=cuerpo_texto,
+        cuerpo_html=cuerpo_html,
+    )
 
 
 def main() -> int:
@@ -207,7 +260,7 @@ def main() -> int:
             nuevas_path.unlink()
         print(
             f"Línea base inicial guardada con {len(mallas_actuales)} mallas en '{conocidas_path.name}'. "
-            "A partir de la próxima ejecución se alertará solo sobre mallas nuevas."
+            "A partir de la próxima ejecución se alertará sobre mallas nuevas o sin novedades."
         )
         return 0
 
@@ -218,6 +271,7 @@ def main() -> int:
         if nuevas_path.exists():
             nuevas_path.unlink()
         print(f"Sin novedades. Total mallas monitoreadas: {len(mallas_actuales)}.")
+        enviar_correo_sin_novedades(cfg, len(mallas_actuales))
         return 0
 
     resumen = formatear_resumen_nuevas(nuevas_mallas)
