@@ -1,8 +1,9 @@
+import argparse
 import configparser
 import json
 import smtplib
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from email.mime.multipart import MIMEMultipart
 from email.mime.text import MIMEText
 from pathlib import Path
@@ -13,6 +14,18 @@ def _parse_bool(valor: str, default: bool = False) -> bool:
     if not valor:
         return default
     return valor.strip().lower() in ("true", "1", "yes", "si", "sí")
+
+
+def _parse_iso_dt(valor: str):
+    if not valor:
+        return None
+    try:
+        dt = datetime.fromisoformat(valor)
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except ValueError:
+        return None
 
 
 def cargar_config(ruta_ini: Path) -> dict:
@@ -40,7 +53,7 @@ def cargar_config(ruta_ini: Path) -> dict:
         "archivo_conocidas": Path(estado.get("archivo_conocidas", "mallas_conocidas.json").strip()),
         "archivo_nuevas": Path(estado.get("archivo_nuevas", "nuevas_mallas.txt").strip()),
         "enviar_correo": _parse_bool(correo.get("enviar_correo", "false"), default=False),
-        "correo_sin_novedades": _parse_bool(correo.get("correo_sin_novedades", "true"), default=True),
+        "correo_sin_novedades": _parse_bool(correo.get("correo_sin_novedades", "false"), default=False),
         "smtp_server": correo.get("smtp_server", "smtp.gmail.com").strip(),
         "smtp_port": int(correo.get("smtp_port", "465").strip() or "465"),
         "remitente": correo.get("remitente", "").strip(),
@@ -118,12 +131,13 @@ def guardar_conocidas(ruta: Path, mallas: dict) -> None:
     )
 
 
-def formatear_resumen_nuevas(nuevas: list) -> str:
+def formatear_resumen_mallas(mallas: list) -> str:
     lineas = []
-    for m in nuevas:
+    for m in mallas:
+        extra = f" | Detectada: {m['detectada_local']}" if m.get("detectada_local") else ""
         lineas.append(
             f"- Malla: {m['malla_nombre']} | ID: {m['malla_id']} | "
-            f"Banco: {m['banco_nombre']} (ID Banco: {m['banco_id']})"
+            f"Banco: {m['banco_nombre']} (ID Banco: {m['banco_id']}){extra}"
         )
     return "\n".join(lineas)
 
@@ -152,7 +166,7 @@ def _enviar_mensaje_smtp(cfg: dict, asunto: str, cuerpo_texto: str, cuerpo_html:
 
 def enviar_alerta_correo(cfg: dict, nuevas: list) -> None:
     fecha_hora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    resumen_texto = formatear_resumen_nuevas(nuevas)
+    resumen_texto = formatear_resumen_mallas(nuevas)
     ids_espacio = " ".join(m["malla_id"] for m in nuevas)
 
     filas_html = "".join(
@@ -242,7 +256,126 @@ def enviar_correo_sin_novedades(cfg: dict, total_monitoreadas: int) -> None:
     )
 
 
+def enviar_resumen_diario_24h(cfg: dict, mallas_24h: list, total_monitoreadas: int) -> None:
+    fecha_hora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    cantidad = len(mallas_24h)
+
+    if cantidad > 0:
+        asunto = f"Resumen diario (24h): {cantidad} malla(s) subida(s) hoy"
+        resumen_texto = formatear_resumen_mallas(mallas_24h)
+        ids_espacio = " ".join(m["malla_id"] for m in mallas_24h)
+
+        filas_html = "".join(
+            f"""
+            <tr>
+                <td style="padding:8px;border:1px solid #ddd;"><b>{m['malla_nombre']}</b></td>
+                <td style="padding:8px;border:1px solid #ddd;">{m['malla_id']}</td>
+                <td style="padding:8px;border:1px solid #ddd;">{m['banco_nombre']}</td>
+                <td style="padding:8px;border:1px solid #ddd;">{m['banco_id']}</td>
+                <td style="padding:8px;border:1px solid #ddd;">{m.get('detectada_local') or '-'}</td>
+            </tr>
+            """
+            for m in mallas_24h
+        )
+
+        cuerpo_texto = (
+            f"Resumen diario de mallas (últimas 24 horas) - Corte: {fecha_hora}\n"
+            f"Total subidas en las últimas 24h: {cantidad}\n"
+            f"Total de mallas monitoreadas: {total_monitoreadas}\n\n"
+            f"{resumen_texto}\n\n"
+            f"IDs separados por espacio:\n{ids_espacio}\n"
+        )
+
+        cuerpo_html = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #222;">
+            <h3 style="color: #004a99; margin-bottom: 6px;">Resumen diario (últimas 24 horas): {cantidad} malla(s)</h3>
+            <p style="margin-top: 0; color: #555; font-size: 13px;">Fecha de corte: {fecha_hora} | Total monitoreadas: {total_monitoreadas}</p>
+            <table style="border-collapse: collapse; width: 100%; font-size: 14px; margin-bottom: 16px;">
+                <thead>
+                    <tr style="background-color: #004a99; color: #fff; text-align: left;">
+                        <th style="padding: 8px; border: 1px solid #ddd;">Malla Nombre</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Malla ID</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Banco Nombre</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Banco ID</th>
+                        <th style="padding: 8px; border: 1px solid #ddd;">Detectada</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {filas_html}
+                </tbody>
+            </table>
+            <p style="margin-bottom: 4px; font-size: 13px;"><b>IDs separados por espacio:</b></p>
+            <pre style="background: #f4f6f8; padding: 10px; border: 1px solid #ccd4dc; border-radius: 4px;">{ids_espacio}</pre>
+        </body>
+        </html>
+        """
+    else:
+        asunto = "Resumen diario (24h): no se subieron mallas en las últimas 24 horas"
+        cuerpo_texto = (
+            f"Resumen diario de mallas (últimas 24 horas) - Corte: {fecha_hora}\n"
+            f"No se subieron mallas durante todo el día (últimas 24 horas).\n"
+            f"Total de mallas monitoreadas: {total_monitoreadas}\n"
+        )
+        cuerpo_html = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #222;">
+            <h3 style="color: #2b547e; margin-bottom: 6px;">Resumen diario (últimas 24 horas)</h3>
+            <p style="margin-top: 0; color: #555; font-size: 13px;">Fecha de corte: {fecha_hora}</p>
+            <p style="font-size: 14px;">
+                Durante las últimas 24 horas <b>no se subieron nuevas mallas</b>.
+            </p>
+            <p style="font-size: 13px; color: #444;">
+                <b>Total de mallas monitoreadas:</b> {total_monitoreadas}
+            </p>
+        </body>
+        </html>
+        """
+
+    _enviar_mensaje_smtp(
+        cfg=cfg,
+        asunto=asunto,
+        cuerpo_texto=cuerpo_texto,
+        cuerpo_html=cuerpo_html,
+    )
+
+
+def obtener_mallas_ultimas_24h(mallas_conocidas: dict) -> list:
+    limite = datetime.now(timezone.utc) - timedelta(hours=24)
+    encontradas = []
+
+    for malla_id, info in mallas_conocidas.items():
+        if not isinstance(info, dict):
+            continue
+        dt_utc = _parse_iso_dt(str(info.get("detectada_en", "")).strip())
+        if dt_utc and dt_utc >= limite:
+            encontradas.append({
+                "malla_id": str(info.get("malla_id", malla_id)).strip(),
+                "malla_nombre": str(info.get("malla_nombre", "")).strip(),
+                "banco_id": str(info.get("banco_id", "")).strip(),
+                "banco_nombre": str(info.get("banco_nombre", "")).strip(),
+                "detectada_local": dt_utc.astimezone().strftime("%Y-%m-%d %H:%M:%S"),
+                "_dt_utc": dt_utc,
+            })
+
+    encontradas.sort(key=lambda x: x["_dt_utc"])
+    for item in encontradas:
+        item.pop("_dt_utc", None)
+    return encontradas
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Vigilante de mallas nuevas")
+    parser.add_argument(
+        "--resumen-diario",
+        action="store_true",
+        help="Envía el resumen de mallas añadidas en las últimas 24 horas.",
+    )
+    return parser.parse_args()
+
+
 def main() -> int:
+    args = parse_args()
     base_dir = Path(__file__).resolve().parent
     ruta_ini = base_dir / "config.ini"
 
@@ -252,36 +385,52 @@ def main() -> int:
 
     mallas_actuales = obtener_mallas_api(cfg)
     mallas_conocidas = cargar_conocidas(conocidas_path)
+    ahora_iso = datetime.now(timezone.utc).isoformat()
 
     # Si el historial está vacío (primera ejecución), guardamos línea base sin disparar alerta masiva
     if not mallas_conocidas and mallas_actuales:
-        guardar_conocidas(conocidas_path, mallas_actuales)
+        base_con_fecha = {}
+        for mid, info in mallas_actuales.items():
+            base_con_fecha[mid] = {**info, "detectada_en": ahora_iso}
+        guardar_conocidas(conocidas_path, base_con_fecha)
         if nuevas_path.exists():
             nuevas_path.unlink()
         print(
-            f"Línea base inicial guardada con {len(mallas_actuales)} mallas en '{conocidas_path.name}'. "
-            "A partir de la próxima ejecución se alertará sobre mallas nuevas o sin novedades."
+            f"Línea base inicial guardada con {len(base_con_fecha)} mallas en '{conocidas_path.name}'. "
+            "A partir de la próxima ejecución se registrará la fecha de detección."
         )
+        if args.resumen_diario:
+            enviar_resumen_diario_24h(cfg, [], len(base_con_fecha))
         return 0
 
     ids_nuevos = sorted(set(mallas_actuales.keys()) - set(mallas_conocidas.keys()))
-    nuevas_mallas = [mallas_actuales[mid] for mid in ids_nuevos]
+    nuevas_mallas = []
 
-    if not nuevas_mallas:
+    if ids_nuevos:
+        for mid in ids_nuevos:
+            registro = {**mallas_actuales[mid], "detectada_en": ahora_iso}
+            mallas_conocidas[mid] = registro
+            nuevas_mallas.append(registro)
+
+        resumen = formatear_resumen_mallas(nuevas_mallas)
+        nuevas_path.write_text(resumen + "\n", encoding="utf-8")
+        guardar_conocidas(conocidas_path, mallas_conocidas)
+
+        print(f"Se detectaron {len(nuevas_mallas)} malla(s) nueva(s):")
+        print(resumen)
+        enviar_alerta_correo(cfg, nuevas_mallas)
+    else:
         if nuevas_path.exists():
             nuevas_path.unlink()
-        print(f"Sin novedades. Total mallas monitoreadas: {len(mallas_actuales)}.")
-        enviar_correo_sin_novedades(cfg, len(mallas_actuales))
-        return 0
+        print(f"Sin novedades. Total mallas monitoreadas: {len(mallas_conocidas)}.")
+        if not args.resumen_diario:
+            enviar_correo_sin_novedades(cfg, len(mallas_conocidas))
 
-    resumen = formatear_resumen_nuevas(nuevas_mallas)
-    nuevas_path.write_text(resumen + "\n", encoding="utf-8")
-    guardar_conocidas(conocidas_path, mallas_actuales)
+    if args.resumen_diario:
+        mallas_24h = obtener_mallas_ultimas_24h(mallas_conocidas)
+        print(f"Resumen 24h: {len(mallas_24h)} malla(s) detectada(s) en las últimas 24 horas.")
+        enviar_resumen_diario_24h(cfg, mallas_24h, len(mallas_conocidas))
 
-    print(f"Se detectaron {len(nuevas_mallas)} malla(s) nueva(s):")
-    print(resumen)
-
-    enviar_alerta_correo(cfg, nuevas_mallas)
     return 0
 
 
