@@ -19178,6 +19178,27 @@
     "malla_id": "4141",
     "malla_nombre": "-06-740-01-06-740-900"
   },
+  "4142": {
+    "banco_id": "132",
+    "banco_nombre": "740",
+    "detectada_en": "2026-12-20T21:40:21.391890+00:00",
+    "malla_id": "4142",
+    "malla_nombre": "01-06-740-025"
+  },
+  "4143": {
+    "banco_id": "132",
+    "banco_nombre": "740",
+    "detectada_en": "2026-12-20T21:40:21.391890+00:00",
+    "malla_id": "4143",
+    "malla_nombre": "01-06-740-024"
+  },
+  "4144": {
+    "banco_id": "132",
+    "banco_nombre": "740",
+    "detectada_en": "2026-12-20T21:40:21.391890+00:00",
+    "malla_id": "4144",
+    "malla_nombre": "01-06-740-023"
+  },
   "415": {
     "banco_id": "400",
     "banco_nombre": "680",
