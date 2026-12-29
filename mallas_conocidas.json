@@ -19213,6 +19213,27 @@
     "malla_id": "4146",
     "malla_nombre": "01-04-428-001"
   },
+  "4147": {
+    "banco_id": "3364",
+    "banco_nombre": "428",
+    "detectada_en": "2026-12-29T22:50:37.929417+00:00",
+    "malla_id": "4147",
+    "malla_nombre": "01-04-428-004"
+  },
+  "4148": {
+    "banco_id": "3364",
+    "banco_nombre": "428",
+    "detectada_en": "2026-12-29T22:50:37.929417+00:00",
+    "malla_id": "4148",
+    "malla_nombre": "01-04-428-003"
+  },
+  "4149": {
+    "banco_id": "3364",
+    "banco_nombre": "428",
+    "detectada_en": "2026-12-29T22:50:37.929417+00:00",
+    "malla_id": "4149",
+    "malla_nombre": "01-04-428-002"
+  },
   "415": {
     "banco_id": "400",
     "banco_nombre": "680",
