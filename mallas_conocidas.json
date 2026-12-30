@@ -19240,6 +19240,13 @@
     "malla_id": "415",
     "malla_nombre": "01-01-680-007"
   },
+  "4150": {
+    "banco_id": "3364",
+    "banco_nombre": "428",
+    "detectada_en": "2026-12-30T13:50:22.474046+00:00",
+    "malla_id": "4150",
+    "malla_nombre": "01-04-428-002"
+  },
   "416": {
     "banco_id": "347",
     "banco_nombre": "692",
