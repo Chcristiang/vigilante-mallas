@@ -19261,6 +19261,20 @@
     "malla_id": "4152",
     "malla_nombre": "01-06-740-004"
   },
+  "4153": {
+    "banco_id": "502",
+    "banco_nombre": "656",
+    "detectada_en": "2026-12-31T21:50:25.123783+00:00",
+    "malla_id": "4153",
+    "malla_nombre": "01-05-656-002"
+  },
+  "4154": {
+    "banco_id": "502",
+    "banco_nombre": "656",
+    "detectada_en": "2026-12-31T21:50:25.123783+00:00",
+    "malla_id": "4154",
+    "malla_nombre": "01-05-656-001"
+  },
   "416": {
     "banco_id": "347",
     "banco_nombre": "692",
